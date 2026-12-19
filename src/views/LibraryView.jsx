@@ -1,17 +1,16 @@
 import { useState, useMemo } from 'react';
 import { useAppStore } from '../store/useAppStore';
 import PlaylistCover from '../components/library/PlaylistCover';
-import PlaylistImporter from '../components/library/PlaylistImporter';
 import { Heart, Plus, Download, CheckCircle2, WifiOff, Play, Trash2, Loader2 } from 'lucide-react';
 import { DownloadManager } from '../services/DownloadManager';
 
 export default function LibraryView() {
   const { playlists, likedSongs } = useAppStore(state => state.library);
   const { isOfflineMode, downloadedTracks, downloadQueue } = useAppStore(state => state.offlineMode);
+  const { status: importStatus, current: importCurrent, total: importTotal } = useAppStore(state => state.playlistImport);
   const toggleOfflineMode = useAppStore(state => state.toggleOfflineMode);
   const currentTrackId = useAppStore(state => state.playbackState.currentTrack?.id);
 
-  const [isImporterOpen, setIsImporterOpen] = useState(false);
   const [selectedCollectionId, setSelectedCollectionId] = useState('liked');
 
   // Filter for offline mode
@@ -85,10 +84,19 @@ export default function LibraryView() {
           </button>
           <button 
             type="button"
-            onClick={() => setIsImporterOpen(true)}
+            onClick={() => useAppStore.getState().openImporterModal()}
             className="flex items-center gap-1.5 md:gap-2 bg-white/10 hover:bg-white/20 px-3 md:px-4 py-1.5 md:py-2 rounded-full font-bold transition-colors text-xs md:text-sm cursor-pointer"
           >
-            <Plus size={16} /> Import Playlist
+            {importStatus === 'IMPORTING' ? (
+              <>
+                <Loader2 size={16} className="animate-spin text-primary" />
+                Importing ({importCurrent}/{importTotal})
+              </>
+            ) : (
+              <>
+                <Plus size={16} /> Import Playlist
+              </>
+            )}
           </button>
         </div>
       </div>
@@ -286,9 +294,6 @@ export default function LibraryView() {
           </div>
         )}
       </div>
-
-      {/* Crash-Proof Importer Modal */}
-      <PlaylistImporter isOpen={isImporterOpen} onClose={() => setIsImporterOpen(false)} />
     </div>
   );
 }

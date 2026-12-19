@@ -7,6 +7,8 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 import BottomNav from '../components/BottomNav';
 import MiniPlayer from '../components/MiniPlayer';
 import InstallAppPopup from '../components/InstallAppPopup';
+import PlaylistImporter from '../components/library/PlaylistImporter';
+import BackgroundImportBanner from '../components/library/BackgroundImportBanner';
 
 const ALL_LANGUAGES = [
   { id: 'hindi', label: 'Hindi' },
@@ -215,6 +217,10 @@ export default function MainLayout() {
         isIOS={isIOS}
         onPromptInstall={promptInstall}
       />
+
+      {/* Background Playlist Importer Modal & Floating Status Banner */}
+      <BackgroundImportBanner />
+      <PlaylistImporter />
 
       {/* Strict Collision-Free Render Hierarchy */}
       <MiniPlayer />

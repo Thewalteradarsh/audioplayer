@@ -233,24 +233,39 @@ class ApiClient {
   }
 
   /**
-   * Universal fetch with automatic mirror fallback and normalization
+   * Universal fetch with per-request mirror fallback, abort isolation, and normalization.
+   * Starts at '/api' (which already includes full server-side fallback + DES decryption)
+   * so one failed/empty track lookup never poisons concurrent foreground playback/search.
    */
   async fetch(endpointPath, options = {}) {
-    const { disableCache = false, abortKey = null, retries = MAX_RETRIES, params, ...nativeFetchOptions } = options;
+    const {
+      disableCache = false,
+      abortKey = null,
+      retries = MAX_RETRIES,
+      params,
+      ...nativeFetchOptions
+    } = options;
     const cleanEndpoint = endpointPath.replace(/^\/+/, '');
-    
+    const callerSignal = nativeFetchOptions.signal;
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
+
     let attempt = 0;
+    let endpointIdx = 0;
     let lastError = null;
 
     while (attempt <= retries) {
-      const baseUrl = this.getBaseUrl();
+      if (callerSignal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+
+      const baseUrl = API_ENDPOINTS[endpointIdx];
       let url;
 
       if (baseUrl.startsWith('http://') || baseUrl.startsWith('https://')) {
         url = new URL(baseUrl);
         url.pathname = `${url.pathname === '/' ? '' : url.pathname}/${cleanEndpoint}`;
       } else {
-        url = new URL(`${baseUrl}/${cleanEndpoint}`, window.location.origin);
+        url = new URL(`${baseUrl}/${cleanEndpoint}`, origin);
       }
 
       if (params) {
@@ -270,16 +285,18 @@ class ApiClient {
         }
       }
 
-      // AbortController setup
-      const reqKey = abortKey || cacheKey;
-      if (this.abortControllers.has(reqKey)) {
-        this.abortControllers.get(reqKey).abort("Cancelled by subsequent request");
+      // AbortController setup (pass abortKey: false to disable overlapping auto-abort)
+      const reqKey = abortKey === false ? null : (abortKey || cacheKey);
+      if (reqKey && this.abortControllers.has(reqKey)) {
+        this.abortControllers.get(reqKey).abort('Cancelled by subsequent request');
       }
-      
-      const controller = new AbortController();
-      this.abortControllers.set(reqKey, controller);
-      
-      const signal = nativeFetchOptions.signal || controller.signal;
+
+      const controller = reqKey ? new AbortController() : null;
+      if (reqKey && controller) {
+        this.abortControllers.set(reqKey, controller);
+      }
+
+      const signal = callerSignal || controller?.signal;
       const finalOptions = {
         ...nativeFetchOptions,
         signal,
@@ -292,7 +309,7 @@ class ApiClient {
 
       try {
         const response = await fetch(url.toString(), finalOptions);
-        
+
         if (!response.ok) {
           throw new Error(`API HTTP ${response.status}`);
         }
@@ -305,32 +322,33 @@ class ApiClient {
         const rawData = JSON.parse(text);
         const data = normalizeApiResponse(rawData);
 
-        // Validate results
+        // If a remote mirror (not our backend /api router) returned empty search results, try next mirror
         const items = data.data?.results || data.results || (Array.isArray(data.data) ? data.data : []);
-        if (cleanEndpoint.startsWith('search') && items.length === 0 && attempt < retries) {
+        if (baseUrl !== '/api' && cleanEndpoint.startsWith('search') && items.length === 0 && attempt < retries) {
           throw new Error('Empty search results, triggering mirror fallback');
         }
 
         if (isGet && !disableCache) {
           appCache.set(cacheKey, data);
         }
-        
-        this.abortControllers.delete(reqKey);
+
+        if (reqKey) this.abortControllers.delete(reqKey);
         return data;
 
       } catch (error) {
-        if (error.name === 'AbortError' || error === "Cancelled by subsequent request") {
+        if (reqKey) this.abortControllers.delete(reqKey);
+
+        if (error.name === 'AbortError' || error === 'Cancelled by subsequent request' || callerSignal?.aborted) {
           throw error;
         }
 
         attempt++;
         lastError = error;
-        this.abortControllers.delete(reqKey);
-        
+
         console.warn(`[ApiClient] Attempt ${attempt}/${retries} failed on ${baseUrl}: ${error.message}`);
-        
+
         if (attempt <= retries) {
-          this.switchToNextApi();
+          endpointIdx = (endpointIdx + 1) % API_ENDPOINTS.length;
           const waitTime = BASE_DELAY_MS * Math.pow(2, attempt - 1);
           await delay(waitTime);
         }

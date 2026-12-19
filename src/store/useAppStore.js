@@ -313,6 +313,13 @@ const createLibrarySlice = (set) => ({
   savePlaylist: (playlist) => set((state) => ({
     library: { ...state.library, playlists: [playlist, ...state.library.playlists] }
   })),
+  upsertPlaylist: (playlist) => set((state) => {
+    const exists = state.library.playlists.some(p => p.id === playlist.id);
+    const nextPlaylists = exists
+      ? state.library.playlists.map(p => (p.id === playlist.id ? playlist : p))
+      : [playlist, ...state.library.playlists];
+    return { library: { ...state.library, playlists: nextPlaylists } };
+  }),
   removePlaylist: (playlistId) => set((state) => ({
     library: { ...state.library, playlists: state.library.playlists.filter(p => p.id !== playlistId) }
   })),
@@ -356,6 +363,48 @@ const createUISlice = (set) => ({
   closeModal: () => set(() => ({ ui: { activeModal: null } })),
 });
 
+// 7. Playlist Import Slice (Transient background job & modal state)
+const INITIAL_IMPORT_STATE = {
+  isModalOpen: false,
+  status: 'IDLE', // 'IDLE' | 'FETCHING_URL' | 'IMPORTING' | 'COMPLETED' | 'CANCELLED' | 'ERROR'
+  draftName: 'Imported Mix',
+  draftUrl: '',
+  draftText: '',
+  activePlaylistName: '',
+  current: 0,
+  total: 0,
+  resolvedCount: 0,
+  failed: 0,
+  currentTrackLabel: '',
+  error: '',
+  completedPlaylist: null,
+};
+
+const createPlaylistImportSlice = (set) => ({
+  playlistImport: { ...INITIAL_IMPORT_STATE },
+  openImporterModal: () => set((state) => ({
+    playlistImport: { ...state.playlistImport, isModalOpen: true }
+  })),
+  closeImporterModal: () => set((state) => {
+    const isFinished = ['COMPLETED', 'CANCELLED', 'ERROR'].includes(state.playlistImport.status);
+    if (isFinished) {
+      return { playlistImport: { ...INITIAL_IMPORT_STATE, isModalOpen: false } };
+    }
+    return {
+      playlistImport: { ...state.playlistImport, isModalOpen: false }
+    };
+  }),
+  setImportDraft: (partial) => set((state) => ({
+    playlistImport: { ...state.playlistImport, ...partial }
+  })),
+  setImportState: (partial) => set((state) => ({
+    playlistImport: { ...state.playlistImport, ...partial }
+  })),
+  resetImportState: (keepOpen = false) => set(() => ({
+    playlistImport: { ...INITIAL_IMPORT_STATE, isModalOpen: keepOpen }
+  })),
+});
+
 // Combine slices into the main store
 export const useAppStore = create(
   subscribeWithSelector(
@@ -367,6 +416,7 @@ export const useAppStore = create(
         ...createLibrarySlice(set, get, api),
         ...createOfflineSlice(set, get, api),
         ...createUISlice(set, get, api),
+        ...createPlaylistImportSlice(set, get, api),
       }),
       {
         name: 'hear-app-storage',
